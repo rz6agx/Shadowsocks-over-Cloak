@@ -63,7 +63,7 @@ cat <<EOF > /etc/cloak/config.json
     },
     "BindAddr": [":443"],
     "BypassUID": [],
-    "RedirAddr": "www.bing.com",
+    "RedirAddr": "microsoft.com",
     "PrivateKey": "$PRIVATE_KEY",
     "AdminUID": "$ADMIN_UID",
     "DatabasePath": "/etc/cloak/userinfo.db"
@@ -107,7 +107,7 @@ cat <<EOF > /etc/shadowsocks-libev/config.json
     "server":"0.0.0.0",
     "server_port":8388,
     "password":"$SHADOWSOCKS_PASSWORD",
-    "method":"aes-256-gcm",
+    "method":"aes-128-gcm",
     "timeout":300,
     "fast_open":false
 }
@@ -131,10 +131,10 @@ if [ -z "$SERVER_IP" ]; then
 fi
 
 # Encode the ShadowSocks parameters in base64
-SHADOWSOCKS_BASE64=$(echo -n "aes-256-gcm:$SHADOWSOCKS_PASSWORD" | base64)
+SHADOWSOCKS_BASE64=$(echo -n "aes-128-gcm:$SHADOWSOCKS_PASSWORD" | base64)
 
 # Form the Cloak plugin parameters
-CLOAK_PLUGIN="ck-client;UID=$ADMIN_UID;ProxyMethod=shadowsocks;PublicKey=$PUBLIC_KEY;EncryptionMethod=plain;ServerName=www.bing.com"
+CLOAK_PLUGIN="ck-client;UID=$ADMIN_UID;ProxyMethod=shadowsocks;PublicKey=$PUBLIC_KEY;EncryptionMethod=plain;ServerName=microsoft.com"
 CLOAK_PLUGIN_URLENCODED=$(echo -n "$CLOAK_PLUGIN" | jq -sRr @uri)
 
 # Form the client link
