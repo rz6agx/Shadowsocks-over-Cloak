@@ -310,6 +310,103 @@ sudo bash /tmp/Cloak2-Installer.sh --force
 
 The old client link stops working after `--force`.
 
+### Manual recovery after a failed `--force`
+
+`--force` creates a backup directory at
+`/var/backups/shadowsocks-cloak/<timestamp>-<pid>/`. The timestamp and PID are
+chosen by the installer. Existing paths are copied with `cp -a`; their names
+inside the backup have `/` replaced by `_`. The backup can contain:
+
+- `etc_cloak_config.json` and `etc_cloak_client-info.txt`;
+- `etc_shadowsocks-libev_config.json`;
+- `etc_systemd_system_cloak.service`;
+- `usr_local_bin_ck-server`;
+- `var_lib_cloak`, containing the previous Cloak database directory;
+- a separate copy of the previous database file if its configured path was
+  absolute. Its backup name is the original absolute path with `/` replaced by
+  `_` (for example, `/var/lib/cloak/userinfo.db` becomes
+  `var_lib_cloak_userinfo.db`).
+
+During rotation, the installer may replace the Cloak binary, Cloak config,
+Shadowsocks config, Cloak systemd unit, and client info file. It removes the
+previous database file and files matching `<database-path>-*`; for the default
+database this is `/var/lib/cloak/userinfo.db` and its `-` suffixed siblings.
+It also creates or sets `/etc/cloak` and `/var/lib/cloak` to mode `0700`, and
+`/etc/shadowsocks-libev` to mode `0755`.
+
+To restore a backup, replace `<backup-dir>` below with the actual directory
+created by the failed run. Stop both services first:
+
+```bash
+sudo systemctl stop cloak.service shadowsocks-libev.service
+```
+
+Restore the files that were present before rotation. Each `cp -a` source below
+is optional: restore it only if it exists in the backup.
+
+```bash
+BACKUP_DIR='/var/backups/shadowsocks-cloak/<timestamp>-<pid>'
+
+sudo install -d -o root -g root -m 0700 /etc/cloak /var/lib/cloak
+sudo install -d -o root -g root -m 0755 /etc/shadowsocks-libev
+sudo cp -a "$BACKUP_DIR/usr_local_bin_ck-server" /usr/local/bin/ck-server
+sudo cp -a "$BACKUP_DIR/etc_cloak_config.json" /etc/cloak/config.json
+sudo cp -a "$BACKUP_DIR/etc_cloak_client-info.txt" /etc/cloak/client-info.txt
+sudo cp -a "$BACKUP_DIR/etc_shadowsocks-libev_config.json" /etc/shadowsocks-libev/config.json
+```
+
+Run only the `cp -a` commands for backup entries that exist. If the old
+`DatabasePath` was outside `/var/lib/cloak`, use that original path from the
+backup config for `DB_PATH` below. Clear the database and its `-` suffixed
+files left by the failed run before copying back the saved database:
+
+```bash
+DB_PATH='/var/lib/cloak/userinfo.db'
+sudo rm -f -- "$DB_PATH" "$DB_PATH"-*
+```
+
+Always clear the default path above, since the failed rotation configures
+Cloak to use it. If the previous installation used a custom `DatabasePath`,
+set `DB_PATH` to that original absolute path and run the same `rm` command for
+it too. If the custom database was backed up separately, restore that file to
+its original path. Then restore the saved default database directory, if
+present:
+
+```bash
+sudo cp -a "$BACKUP_DIR/var_lib_cloak/." /var/lib/cloak/
+```
+
+For example, the separate default database entry `var_lib_cloak_userinfo.db`
+is a copy of `/var/lib/cloak/userinfo.db`; the `var_lib_cloak` directory
+contains the whole database directory. `cp -a` preserves the saved ownership and permissions.
+The installer sets the generated Cloak config and client info to `root:root`
+mode `0600`, the Shadowsocks config to `root:root` mode `0644`, the Cloak
+binary to mode `0755`, and the default database directory to mode `0700`.
+
+If `etc_systemd_system_cloak.service` exists in the backup, restore it and
+reload systemd:
+
+```bash
+sudo cp -a "$BACKUP_DIR/etc_systemd_system_cloak.service" /etc/systemd/system/cloak.service
+sudo systemctl daemon-reload
+```
+
+Then start the services and check their state and listeners:
+
+```bash
+sudo systemctl start shadowsocks-libev.service cloak.service
+sudo systemctl status cloak.service shadowsocks-libev.service
+sudo ss -ltnp
+```
+
+Expected listeners are Cloak on the configured public TCP port and Shadowsocks
+on `127.0.0.1:<SS_PORT>` only. Check `journalctl -u cloak.service` and
+`journalctl -u shadowsocks-libev.service` if either service fails to start.
+
+`--update-cloak` is intended to update the Cloak binary. It is not a recovery
+mechanism and does **not** restore the previous configuration, keys, client
+info, or database from a `--force` backup.
+
 ## Uninstalling
 
 ```bash
