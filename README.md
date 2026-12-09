@@ -1,77 +1,410 @@
 # Shadowsocks-over-Cloak
-> A script to automate the installation of Shadowsocks with the Cloak plugin on Debian 13 and Ubuntu 24.
 
-This repository provides a script to automate the installation and configuration of Shadowsocks with the Cloak plugin on Debian 12 and Ubuntu 24 systems. Cloak obfuscates Shadowsocks traffic as legitimate HTTPS traffic, making it harder to detect and block.
+> Automatic installation of Shadowsocks with the Cloak plugin on Debian and Ubuntu.
 
-A similar project, the [HirbodBehnam/Shadowsocks-Cloak-Installer](https://github.com/HirbodBehnam/Shadowsocks-Cloak-Installer), supports Debian 11 and Ubuntu 22. However, it doesn't support newer operating system releases. This script addresses this limitation by offering support for Debian 12 and Ubuntu 24, ensuring compatibility with the latest system updates.
+This repository contains a single Bash installer that configures a VPS as a
+Shadowsocks server whose traffic is disguised as normal HTTPS by
+[Cloak](https://github.com/cbeuw/Cloak).
 
-During the installation process, the script performs the following actions:
-- Updates system packages
-- Downloads the latest releases of **Shadowsocks** and **Cloak**
-- Generates cryptographic key pairs (public and private)
-- Generates passwords
-- Configures the installed software to run as system services on boot
+Cloak listens on the public port (`443/tcp` by default), while Shadowsocks
+listens only on loopback:
 
-Upon successful completion, the script outputs the following information to the console for administration:
-- The private key
-- The public key
-- The Cloak administrator password
-- The Shadowsocks password
-- A Shadowsocks URI in the `ss://` format for easy configuration of client applications like **ShadowRocket**.
-
-## Usage
-
-To use the script, run the following command:
-
-```bash
-bash <(curl -sL https://raw.githubusercontent.com/rz6agx/Shadowsocks-over-Cloak/refs/heads/main/Cloak2-Installer.sh)
+```text
+client --TLS/Cloak--> VPS:443 --local TCP--> 127.0.0.1:8388 --Shadowsocks--> internet
 ```
 
-After running, the script will automatically install and configure Shadowsocks with the Cloak plugin. Follow the on-screen instructions to complete the setup.
+The installer uses `shadowsocks-libev` from the distribution repository and the
+latest Cloak release from GitHub.
 
-### Explanation:
+## Requirements
 
-1. **Command `bash <(curl -sL URL)`**:
-   - This is a convenient way to run the script directly from GitHub without cloning the repository.
-   - `curl -sL` downloads the script, and `bash` executes it.
+- Ubuntu 26.04 and Ubuntu 24.04 (amd64) are verified targets. The installer
+  also accepts Debian 12/13 and ARM/i386 builds, but those combinations have
+  not been verified end-to-end yet.
+- systemd.
+- x86_64 (`amd64`), ARM64 (`arm64`), ARMv7 (`arm`), or i386 (`386`).
+- Root access (`sudo`).
+- A free TCP port `443` (or another public port).
+- Outbound TCP access to the selected `SNI` domain on port 443.
+- A firewall or cloud security group that allows only the Cloak port.
 
-2. **On-screen instructions**:
-   - Mentioned that the script is interactive and will prompt for necessary inputs.
+`8388/tcp` is an internal Shadowsocks port and must **not** be opened publicly.
 
-## Example Shadowsocks Client Configuration
+### Compatibility
 
-Here’s an example of a **Shadowsocks** client configuration file `config.json` with **Cloak** plugin settings:
+| OS | Architecture | Status |
+|---|---|---|
+| Ubuntu 26.04 | amd64 | **Tested end-to-end** (2026-12-09) |
+| Ubuntu 24.04 | amd64 | **Tested end-to-end** (2026-12-09) |
+| Debian 13 | amd64 | Accepted by the installer, not yet verified |
+| Debian 12 | amd64 | Accepted by the installer, not yet verified |
+| Ubuntu 24.04/26.04 | arm64 | Accepted by the installer, not yet verified |
+| Debian/Ubuntu | arm, 386 | Accepted by the installer, not yet verified |
+
+### Verified configuration
+
+The tests were run on two clean installations:
+
+- Ubuntu 26.04.1 LTS, amd64, in a QEMU VM:
+  `shadowsocks-libev 3.3.5+ds-16build1`, Cloak `2.12.0`;
+- Ubuntu 24.04.5 LTS, amd64, on a real VPS:
+  `shadowsocks-libev 3.3.5+ds-10build3`, Cloak `2.12.0`.
+
+The following scenarios were verified:
+
+- fresh install and reinstall after `--uninstall --purge`;
+- install over a system where `shadowsocks-libev` is already present but only
+  its configuration was removed;
+- `443/tcp` reachable on the network interface, `8388/tcp` bound to
+  `127.0.0.1` only;
+- end-to-end proxying through `ck-client` + `ss-local` from two client hosts;
+- client interoperability with Shadowrocket 2.2.93 and with
+  shadowsocks-rust 1.25.0 `sslocal` on Windows;
+- a client with `CLIENT_UID` works, a wrong UID is rejected, and removing
+  `CLIENT_UID` from `BypassUID` revokes access;
+- repeated run without flags leaves keys unchanged;
+- `--force` rotates keys, password, and UIDs; the old client stops working;
+- `--update-cloak` updates `2.11.0` to `2.12.0` and keeps the client link;
+- a busy `443/tcp` aborts the install before configuration is changed;
+- `--uninstall --purge` removes services, files, database, and the package.
+
+## Quick start
+
+Download the script, review it, and run it as root:
+
+```bash
+curl -fsSL -o /tmp/Cloak2-Installer.sh \
+  https://raw.githubusercontent.com/rz6agx/Shadowsocks-over-Cloak/refs/heads/main/Cloak2-Installer.sh
+
+less /tmp/Cloak2-Installer.sh
+sudo bash /tmp/Cloak2-Installer.sh
+```
+
+Or run it directly:
+
+```bash
+sudo bash <(curl -fsSL \
+  https://raw.githubusercontent.com/rz6agx/Shadowsocks-over-Cloak/refs/heads/main/Cloak2-Installer.sh)
+```
+
+Running a remote script as root is a trust decision. Prefer downloading,
+reviewing, and pinning a specific commit or release.
+
+## Options
+
+```text
+--force                Reinstall and rotate keys/passwords/UIDs.
+                       Existing configuration and database are backed up.
+--update-cloak         Update only the Cloak binary, keeping keys and config.
+--uninstall            Stop services and remove Cloak files.
+--purge                With --uninstall: also purge shadowsocks-libev.
+--upgrade              Run "apt-get upgrade" before installation.
+--skip-sni-check       Skip the RedirAddr/SNI reachability check.
+--cloak-version VER    Use a specific Cloak version (for example 2.12.0).
+--force-unsupported    Continue on an OS/version not in the tested list.
+--yes                  Do not ask for confirmation (useful for --uninstall).
+-h, --help             Show help.
+```
+
+### Environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `SNI` | `microsoft.com` | Domain used as `RedirAddr` and client `ServerName`. |
+| `PORT` | `443` | Public Cloak port. |
+| `SS_PORT` | `8388` | Local Shadowsocks port (loopback only). |
+| `METHOD` | `aes-128-gcm` | Shadowsocks encryption method. |
+| `CLOAK_VERSION` | latest release | Cloak version override. |
+| `SS_PASSWORD` | random hex | Shadowsocks password override. |
+| `SERVER_IP` | auto-detect | Public IPv4 address override. |
+
+Example:
+
+```bash
+sudo SNI=www.example.com PORT=443 bash /tmp/Cloak2-Installer.sh
+```
+
+## What the installer does
+
+1. Checks the OS, architecture, and systemd, verifies the `SNI` is reachable,
+   warns about clock skew, and checks that the required ports are free before
+   writing any configuration.
+2. Installs `shadowsocks-libev`, `curl`, `jq`, `openssl`, and `iproute2`.
+3. Downloads the matching `ck-server` binary for the architecture, checks that
+   it is an ELF executable, and verifies that it reports the expected Cloak
+   version.
+4. Generates:
+   - Cloak public/private keys;
+   - a separate `AdminUID` and `CLIENT_UID`;
+   - a random Shadowsocks password.
+5. Writes:
+   - `/etc/cloak/config.json` (mode `0600`);
+   - `/etc/shadowsocks-libev/config.json` (mode `0644`, see below);
+   - `/etc/systemd/system/cloak.service`.
+6. Starts and enables both services.
+7. Verifies the listeners:
+   - Cloak on the public port;
+   - Shadowsocks on `127.0.0.1:8388` only.
+8. Saves client credentials and prints the client link.
+
+### Why the Shadowsocks config is `0644`
+
+The Debian/Ubuntu `shadowsocks-libev` unit uses `DynamicUser=true`, so its
+configuration must be readable by a dynamically allocated user. Shadowsocks
+only listens on loopback. Cloak's configuration, which contains the private key,
+remains `0600`.
+
+## Output and secrets
+
+The installer saves all generated values to:
+
+```text
+/etc/cloak/client-info.txt
+```
+
+The file has mode `600` and contains:
+
+- server IP and public port;
+- SNI/`RedirAddr`;
+- Shadowsocks method and password;
+- `AdminUID`, `CLIENT_UID`;
+- Cloak public and private keys;
+- the `ss://` client link.
+
+Treat this file as a secret. Do not publish the private key, UIDs, password, or
+client link.
+
+## Client setup
+
+### URI
+
+The installer prints an `ss://` URI. Import it into a client that supports the
+Cloak plugin, such as Shadowrocket on iOS.
+
+### JSON example
 
 ```json
 {
     "server": "your-server-ip",
-    "server_port": 8388,
-    "password": "your-password",
+    "server_port": 443,
+    "password": "your-shadowsocks-password",
     "method": "aes-128-gcm",
     "plugin": "ck-client",
-    "plugin_opts": "UID=your-admin-uid;ProxyMethod=shadowsocks;PublicKey=your-public-key;EncryptionMethod=plain;ServerName=microsoft.com"
+    "plugin_opts": "UID=your-client-uid;ProxyMethod=shadowsocks;PublicKey=your-public-key;EncryptionMethod=plain;ServerName=microsoft.com"
 }
 ```
 
-### Explanation of fields:
+Important:
 
-- `server`: The IP address or domain name of your Shadowsocks server.
-- `server_port`: The port on which Shadowsocks is running (default is 8388).
-- `password`: The password for Shadowsocks authentication.
-- `method`: The encryption method used by Shadowsocks (e.g., aes-128-gcm).
-- `plugin`: Specifies the Cloak client plugin (ck-client).
-- `plugin_opts`: Options for the Cloak plugin:
-  - `UID`: The Admin UID generated during server setup.
-  - `ProxyMethod`: The proxy method (shadowsocks in this case).
-  - `PublicKey`: The public key generated by Cloak on the server.
-  - `EncryptionMethod`: The encryption method for Shadowsocks.
-  - `ServerName`: The domain name used to mask the traffic (e.g., microsoft.com).
+- `server_port` must be the **Cloak** port (`443`), not `8388`.
+- `UID` is `CLIENT_UID` from the installer output, not `AdminUID`.
+- `ServerName` must match the server's `SNI`/`RedirAddr`.
+- `EncryptionMethod=plain` is Cloak's own encryption mode. The Shadowsocks
+  layer already encrypts the payload.
+- `ck-client` must be installed on the client separately. It is not installed
+  by this server-side script; Shadowrocket includes it.
+
+### `ss-local` example
+
+```bash
+ss-local \
+  -s your-server-ip \
+  -p 443 \
+  -l 1080 \
+  -k 'your-shadowsocks-password' \
+  -m aes-128-gcm \
+  --plugin /usr/local/bin/ck-client \
+  --plugin-opts "UID=your-client-uid;ProxyMethod=shadowsocks;PublicKey=your-public-key;EncryptionMethod=plain;ServerName=microsoft.com"
+```
+
+Then use `127.0.0.1:1080` as a SOCKS5 proxy.
+
+## Admin UID and client UID
+
+The installer creates two different UIDs:
+
+- `AdminUID` — used to enter Cloak admin mode. It is not required for normal
+  proxying and is kept out of the client link.
+- `CLIENT_UID` — placed in `BypassUID` and used in the client link. Bypass users
+  are not subject to bandwidth or credit limits.
+
+To revoke the client, remove `CLIENT_UID` from `BypassUID` in
+`/etc/cloak/config.json` and restart Cloak:
+
+```bash
+sudo systemctl restart cloak
+```
+
+The admin panel also requires `AdminUID` and `DatabasePath`. Cloak creates the
+database automatically at:
+
+```text
+/var/lib/cloak/userinfo.db
+```
+
+The database is created with mode `0600`. If you only use `BypassUID`, you can
+remove both `AdminUID` and `DatabasePath`, but the admin panel will not work.
+
+## Security notes
+
+- Open only the Cloak port publicly. Do not open `8388/tcp`.
+- Use a firewall or cloud security group. For `ufw`:
+
+  ```bash
+  sudo ufw allow 443/tcp
+  ```
+
+  The installer recommends this command at the end of its output but does not
+  change firewall rules automatically.
+- Keep `/etc/cloak/client-info.txt` and `/etc/cloak/config.json` private.
+- Cloak runs as root with systemd hardening (`ProtectSystem=strict`,
+  `NoNewPrivileges=true`, a limited capability set, and a private `/tmp`).
+  A separate `cloak` system user is not created.
+- Back up `/etc/cloak` and `/etc/shadowsocks-libev/config.json` before changes.
+- Keep the system and Cloak updated.
+- Make sure NTP is working: Cloak is sensitive to clock skew.
+- Use SSH keys and restrict SSH access to trusted addresses.
+
+## Verification
+
+```bash
+sudo systemctl status cloak shadowsocks-libev
+sudo ss -ltnp
+sudo journalctl -u cloak -f
+```
+
+Expected:
+
+- `ck-server` listens on `:443` (or the configured `PORT`);
+- `ss-server` listens on `127.0.0.1:8388` only;
+- both services are `active (running)` and enabled.
+
+## Updating
+
+Update only the Cloak binary without changing keys or the client link:
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --update-cloak
+```
+
+To update to a specific version:
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --update-cloak --cloak-version 2.12.0
+```
+
+## Reinstalling and rotating credentials
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --force
+```
+
+`--force`:
+
+- stops the services;
+- backs up existing configuration and the Cloak database to
+  `/var/backups/shadowsocks-cloak/<timestamp>-<pid>/`;
+- generates new keys, UIDs, and password;
+- removes the old Cloak database so old users do not remain authorized;
+- prints a new client link.
+
+The old client link stops working after `--force`.
+
+## Uninstalling
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --uninstall
+```
+
+This stops/disables the services and removes the Cloak unit, binary,
+configuration, and database. The `shadowsocks-libev` package and its config are
+left in place.
+
+To remove the package too:
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --uninstall --purge
+```
+
+Backups in `/var/backups/shadowsocks-cloak` are kept.
+
+## Troubleshooting
+
+### Port 443 is busy
+
+```bash
+sudo ss -ltnp 'sport = :443'
+```
+
+Stop the process using the port or choose another port:
+
+```bash
+sudo PORT=8443 bash /tmp/Cloak2-Installer.sh
+```
+
+On an existing installation, add `--force` to apply the new port. Remember to
+allow the chosen port in the firewall.
+
+### SNI/RedirAddr is unreachable
+
+Cloak must be able to reach the selected domain on port 443 to obtain its
+certificate. Try another domain or skip the check:
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --skip-sni-check
+```
+
+### GitHub API rate limit
+
+The installer falls back to a pinned Cloak version if the API is unavailable.
+You can also select a version explicitly:
+
+```bash
+sudo bash /tmp/Cloak2-Installer.sh --cloak-version 2.12.0
+```
+
+### Cloak does not start
+
+```bash
+sudo systemctl status cloak
+sudo journalctl -u cloak -n 100 --no-pager
+```
+
+Check:
+
+- `/etc/cloak/config.json` is valid JSON;
+- `DatabasePath` points to a writable directory;
+- the `RedirAddr` is resolvable;
+- the system clock is synchronized.
+
+### Client cannot connect
+
+Check that:
+
+- the client uses port `443`, not `8388`;
+- the client uses `CLIENT_UID`, `PublicKey`, and `ServerName` from the current
+  installation;
+- the client has the Cloak plugin (`ck-client`) installed;
+- the public port is allowed by the firewall and cloud security group;
+- the server time is correct.
+
+### Database permission errors
+
+```bash
+sudo ls -la /var/lib/cloak
+sudo ls -la /etc/cloak
+```
+
+`userinfo.db` should be mode `600`; `/etc/cloak/config.json` should be mode
+`0600`.
 
 ## Acknowledgments
 
-This project relies on the following amazing tools and technologies:
+- [Shadowsocks](https://shadowsocks.org/) — fast and secure proxy.
+- [Cloak](https://github.com/cbeuw/Cloak) — traffic obfuscation as HTTPS.
+- [HirbodBehnam/Shadowsocks-Cloak-Installer](https://github.com/HirbodBehnam/Shadowsocks-Cloak-Installer)
+  — an earlier installer that inspired this project.
 
-- **[Shadowsocks](https://shadowsocks.org/)** - A fast and secure proxy server.
-- **[Cloak](https://github.com/cbeuw/Cloak)** - A plugin that masks proxy traffic as HTTPS.
+## License
 
-Special thanks to the developers and contributors of these projects for making this possible!
+MIT. See [LICENSE](LICENSE).
